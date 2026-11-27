@@ -1,0 +1,33 @@
+/* Lingkup aturan terbatas pada isi halaman agar navigasi bawaan tetap responsif. */
+.stMainBlockContainer { max-width: 76rem; }
+.market-cover {
+  background: #173f33;
+  color: #fffaf0;
+  padding: clamp(1.4rem, 4vw, 3.6rem);
+  border-bottom: .4rem solid #bd8848;
+  margin-bottom: .6rem;
+}
+.market-cover p {
+  color: #d5e4d5; font: 600 .85rem/1.5 sans-serif;
+  letter-spacing: .075em; margin: 0 0 1.3rem;
+}
+.market-cover h1, .stMain h1, .stMain h2, .stMain h3 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 500; line-height: 1.12;
+}
+.market-cover h1 {
+  color: #fffaf0; font-size: clamp(2.4rem, 5.6vw, 5rem);
+  padding: 0; margin: 0 0 .85rem;
+}
+.market-cover div { max-width: 48rem; line-height: 1.55; }
+.stMain [data-testid="stMetric"] {
+  border-top: 2px solid #719380; padding-top: .65rem;
+}
+.stMain [data-testid="stMetricValue"] {
+  font-variant-numeric: tabular-nums; color: #173f33;
+  font-size: clamp(1.45rem, 2.8vw, 2.55rem);
+}
+@media (max-width: 640px) {
+  .market-cover { padding: 1.5rem 1.15rem; }
+  .market-cover p { margin-bottom: 1rem; }
+}

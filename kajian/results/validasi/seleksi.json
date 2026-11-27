@@ -1,0 +1,9 @@
+{
+  "model_terpilih": "naive",
+  "MAE_terendah_model": "naive",
+  "MAE_naive_h20": 162.625250501002,
+  "MAE_terendah_h20": 162.625250501002,
+  "perbaikan_relatif_terendah": 0.0,
+  "lebih_baik_di_kedua_tahun": false,
+  "aturan": "Pilih MAE h20 terendah hanya jika perbaikan terhadap naive >=2% dan lebih baik di 2023 serta 2024; selain itu naive. Heuristik konservatif, bukan uji signifikansi."
+}
