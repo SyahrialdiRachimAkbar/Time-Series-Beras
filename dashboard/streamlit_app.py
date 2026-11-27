@@ -1,5 +1,8 @@
+from hashlib import sha256
+from io import BytesIO
 import json
 from math import isclose, isfinite, sqrt
+from os import sep
 from pathlib import Path
 
 import altair as alt
@@ -23,6 +26,8 @@ CALENDAR = "Satu langkah mengikuti satu posisi Senin–Jumat dalam kalender stud
 HORIZONS = (5, 10, 20)
 PARTITIONS = {"Uji 2025": "uji_akhir", "Validasi 2023–2024": "validasi"}
 ATTRIBUTION = "Wilayah dan jenis pasar mengikuti keterangan pengunduh ekspor PIHPS."
+INTERVAL_SUMMARY = "results/uji_akhir/metrik_interval.csv"
+FINAL_MANIFEST = "results/uji_akhir/selesai.json"
 
 
 class StudyDataError(ValueError):
@@ -37,9 +42,29 @@ def date_label(value):
     return f"{value.day} {MONTHS[value.month - 1]} {value.year}"
 
 
-def read_csv(path, *, dates=(), numeric=(), text=(), nullable=()):
+def interval_summary_bytes(study):
     try:
-        data = pd.read_csv(STUDY / path)
+        manifest = json.loads((study / FINAL_MANIFEST).read_text(encoding="utf-8"))
+        expected = manifest["file_sha256"]["metrik_interval.csv"]
+        if (not isinstance(expected, str) or len(expected) != 64
+                or any(char not in "0123456789abcdef" for char in expected)):
+            raise ValueError("SHA-256 metrik_interval.csv tidak valid")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise StudyDataError(f"{FINAL_MANIFEST} — {error}") from error
+
+    try:
+        content = (study / INTERVAL_SUMMARY).read_bytes()
+    except OSError as error:
+        raise StudyDataError(f"{INTERVAL_SUMMARY} — {error}") from error
+    if sha256(content).hexdigest() != expected:
+        raise StudyDataError(f"{INTERVAL_SUMMARY} — tidak cocok dengan hasil uji beku di {FINAL_MANIFEST}.")
+    return content
+
+
+def read_csv(path, *, dates=(), numeric=(), text=(), nullable=()):
+    source = BytesIO(interval_summary_bytes(STUDY)) if path == INTERVAL_SUMMARY else STUDY / path
+    try:
+        data = pd.read_csv(source)
         required = set(dates + numeric + text)
         missing = required.difference(data.columns)
         if missing:
@@ -102,29 +127,44 @@ def evaluation_data(partition, horizon):
     return metrics, predictions
 
 
-def base(data, date="tanggal"):
+def base(data, date="tanggal", *, tick_format="%m/%Y", ticks=alt.Undefined):
     return alt.Chart(data).encode(
-        x=alt.X(f"{date}:T", title=None, axis=alt.Axis(tickCount=6, labelOverlap="greedy"))
+        x=alt.X(f"{date}:T", title=None,
+                axis=alt.Axis(format=tick_format, values=ticks, tickCount=5,
+                              labelOverlap="greedy", labelFlush=True))
     )
 
 
 def y(field):
-    return alt.Y(f"{field}:Q", title="Harga (Rp/kg)", scale=alt.Scale(zero=False), axis=alt.Axis(format=".0f"))
+    return alt.Y(f"{field}:Q", title="Harga (Rp/kg)", scale=alt.Scale(zero=False), axis=alt.Axis(format=",.0f"))
 
 
-def draw(chart):
-    chart = chart.properties(height=300).configure_view(stroke=None).configure_axis(
+def draw(chart, description):
+    chart = chart.properties(height=275, description=description).configure(
+        locale=alt.Locale(number=alt.NumberLocale(decimal=",", thousands=".", grouping=[3], currency=["Rp", ""]))
+    ).configure_view(stroke=None).configure_axis(
         gridColor="#DFE4DB", gridDash=[2, 4], domain=False, tickSize=0,
-        labelColor="#465C50", labelPadding=8, titlePadding=12,
+        labelColor="#465C50", labelFontSize=12, labelPadding=8, titlePadding=12,
     )
-    st.altair_chart(chart, width="stretch")
+    st.altair_chart(chart, width="stretch", theme=None)
+
+
+def price_legend(*labels, range_label=None):
+    kinds = ("observed", "predicted")
+    items = [
+        f'<li><span class="{kind}" aria-hidden="true"></span>{label}</li>'
+        for kind, label in zip(kinds, labels)
+    ]
+    if range_label:
+        items.append(f'<li><span class="range" aria-hidden="true"></span>{range_label}</li>')
+    st.html(f'<ul lang="id" aria-label="Legenda grafik" class="price-legend">{"".join(items)}</ul>')
 
 
 def price_line(chart, field, date="tanggal", label="Harga tercatat", dashed=False):
     return chart.mark_line(
         color=ORANGE if dashed else GREEN, strokeWidth=2,
         strokeDash=[6, 4] if dashed else [1, 0],
-        invalid="break-paths-filter-domains", point=True if dashed else False,
+        invalid="break-paths-filter-domains", point=alt.OverlayMarkDef(color=ORANGE, size=20) if dashed else False,
     ).encode(y=y(field), tooltip=[
         alt.Tooltip(f"{date}:T", title="Tanggal", format="%d/%m/%Y"),
         alt.Tooltip(f"{field}:Q", title=f"{label} (Rp/kg)", format=",.2f"),
@@ -136,7 +176,7 @@ def summary():
     observed = data[PRICE].notna()
     latest = data.loc[observed].iloc[-1]
     st.html("""
-        <section class="market-cover">
+        <section class="market-cover" lang="id">
           <p>Catatan Harga &nbsp; / &nbsp; Bandar Lampung</p>
           <h1>Harga beras Medium I</h1>
           <div>Pasar tradisional Kota Bandar Lampung · Januari 2018–Desember 2025</div>
@@ -150,7 +190,9 @@ def summary():
     missing.metric("Tanggal tanpa harga", number((~observed).sum()))
     missing.caption(f"Dari {number(len(data))} posisi tanggal")
     st.subheader("Pergerakan harga 2018–2025")
-    draw(price_line(base(data), PRICE))
+    draw(price_line(base(data, tick_format="%Y"), PRICE),
+         "Grafik harga tercatat dari 2018 sampai 2025 dalam rupiah per kilogram. "
+         "Buka Riwayat harga untuk membaca tabel atau mengunduh datanya.")
     st.download_button(
         "Unduh laporan penelitian (PDF)", (STUDY / "laporan/laporan_akhir.pdf").read_bytes(),
         "laporan_harga_beras_bandar_lampung.pdf", "application/pdf", on_click="ignore",
@@ -168,6 +210,7 @@ def history():
     data = prices()
     first, last = data.tanggal.min().date(), data.tanggal.max().date()
     st.title("Riwayat harga")
+    st.caption("Beras Medium I · Pasar tradisional Kota Bandar Lampung · Rp/kg")
     date_col, view_col = st.columns([2, 1])
     with date_col:
         bounds = st.date_input("Rentang tanggal", (first, last), min_value=first, max_value=last, format="DD/MM/YYYY")
@@ -177,15 +220,23 @@ def history():
         st.info("Pilih tanggal awal dan akhir.")
         return
     subset = data.loc[data.tanggal.between(*map(pd.Timestamp, bounds))]
-    if not subset[PRICE].notna().any():
-        st.info("Tidak ada harga tercatat pada periode ini.")
+    has_prices = subset[PRICE].notna().any()
+    if not has_prices:
+        st.info("Tidak ada harga tercatat pada periode ini. Ubah rentang tanggal untuk melihat harga.")
     if view == "Harian":
-        chart = base(subset)
+        tick_format = "%d/%m" if (bounds[1] - bounds[0]).days <= 90 else "%m/%Y"
+        chart = base(subset, tick_format=tick_format)
         gaps = chart.transform_filter(f"!isValid(datum.{PRICE})").mark_tick(
             color=ORANGE, thickness=2, size=12
-        ).encode(y=alt.value(293), tooltip=alt.Tooltip("tanggal:T", title="Tanggal tanpa harga", format="%d/%m/%Y"))
-        if not subset.empty:
-            draw(price_line(chart, PRICE) + gaps)
+        ).encode(y=alt.value(268), tooltip=alt.Tooltip("tanggal:T", title="Tanggal tanpa harga", format="%d/%m/%Y"))
+        if has_prices:
+            daily = price_line(chart, PRICE)
+            if subset[PRICE].isna().any():
+                daily = daily + gaps
+            if subset[PRICE].count() == 1:
+                daily = daily + chart.mark_point(filled=True, color=GREEN, size=55).encode(y=y(PRICE))
+            draw(daily, "Harga harian dalam rupiah per kilogram. Tanda di dasar grafik menandai tanggal tanpa harga. Data tersedia pada tabel.")
+        if has_prices and subset[PRICE].isna().any():
             st.caption("Tanda di dasar grafik menunjukkan tanggal tanpa harga.")
         exported = subset
         table = subset.rename(columns={"tanggal": "Tanggal", PRICE: "Harga (Rp/kg)", "status_observasi": "Status"})
@@ -194,7 +245,7 @@ def history():
             rata_rata_rp_per_kg="mean", jumlah_pengamatan="count", jumlah_posisi="size"
         ).reset_index()
         exported["bulan"] = exported["bulan"].astype(str)
-        if not exported.empty:
+        if has_prices:
             plot = exported.assign(tanggal=pd.to_datetime(exported.bulan, format="%Y-%m"))
             draw(base(plot).mark_line(color=GREEN, point=True).encode(
                 y=y("rata_rata_rp_per_kg"), tooltip=[
@@ -202,13 +253,17 @@ def history():
                     alt.Tooltip("rata_rata_rp_per_kg:Q", title="Rata-rata (Rp/kg)", format=",.2f"),
                     alt.Tooltip("jumlah_pengamatan:Q", title="Pengamatan"),
                 ]
-            ))
+            ), "Rata-rata bulanan dalam rupiah per kilogram. Tabel memuat rata-rata dan jumlah pengamatan tiap bulan.")
         st.caption("Rata-rata memakai harga tercatat dalam rentang pilihan. Bulan pertama dan terakhir dapat tercakup sebagian.")
         table = exported.rename(columns={
             "bulan": "Bulan", "rata_rata_rp_per_kg": "Rata-rata (Rp/kg)",
             "jumlah_pengamatan": "Pengamatan", "jumlah_posisi": "Posisi tanggal",
         })
-    st.dataframe(table, hide_index=True, width="stretch", placeholder="—")
+    st.dataframe(table, hide_index=True, width="stretch", placeholder="—", column_config={
+        "Tanggal": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
+        "Harga (Rp/kg)": st.column_config.NumberColumn(format="localized"),
+        "Rata-rata (Rp/kg)": st.column_config.NumberColumn(format="%.2f"),
+    })
     st.download_button(
         "Unduh CSV", exported.to_csv(index=False).encode("utf-8-sig"),
         "riwayat_harga_beras.csv", "text/csv", on_click="ignore",
@@ -248,20 +303,25 @@ def evaluation():
     st.caption(f"Tanggal target dinilai {date_label(first)} hingga {date_label(last)}. "
                "Tanggal asal sama untuk ketiga horizon.")
     chart = base(selected, "tanggal_target")
-    st.subheader("Harga aktual dan prediksi model terpilih")
-    st.caption("Hijau solid menunjukkan harga aktual. Jingga putus-putus menunjukkan prediksi. Sumbu tanggal menunjukkan tanggal target.")
-    draw(price_line(chart, "aktual", "tanggal_target", "Harga aktual") +
-         price_line(chart, "prediksi", "tanggal_target", "Prediksi", dashed=True))
+    st.subheader("Harga tercatat dan prediksi model terpilih")
+    price_legend("Harga tercatat", "Prediksi")
+    draw(price_line(chart, "aktual", "tanggal_target", "Harga tercatat") +
+         price_line(chart, "prediksi", "tanggal_target", "Prediksi", dashed=True),
+         f"Harga tercatat dan prediksi model {MODELS[model]} pada horizon {horizon} langkah. "
+         "Garis utuh menunjukkan harga tercatat. Garis putus-putus menunjukkan prediksi.")
     absolute = scored.assign(galat=(scored.prediksi - scored.aktual).abs(),
                              bulan=scored.tanggal_target.dt.to_period("M").astype(str))
     monthly = absolute.groupby("bulan", as_index=False).galat.agg(MAE="mean", n="size")
     st.subheader("Galat menurut bulan target")
-    draw(alt.Chart(monthly).mark_bar(color=GREEN).encode(
-        x=alt.X("bulan:O", title="Bulan target", axis=alt.Axis(labelAngle=-45)),
+    monthly_chart = monthly.assign(tanggal=pd.to_datetime(monthly.bulan, format="%Y-%m"))
+    draw(alt.Chart(monthly_chart).mark_bar(color=GREEN).encode(
+        x=alt.X("tanggal:T", timeUnit="yearmonth", title="Bulan target",
+                axis=alt.Axis(format="%m/%y", tickCount=5, labelOverlap="greedy")),
         y=alt.Y("MAE:Q", title="MAE (Rp/kg)"),
         tooltip=[alt.Tooltip("bulan:O", title="Bulan"), alt.Tooltip("MAE:Q", title="MAE (Rp/kg)", format=".2f"),
                  alt.Tooltip("n:Q", title="Target dinilai")],
-    ))
+    ), "Rata-rata galat absolut per bulan target dalam rupiah per kilogram. "
+       "Buka Lihat angka per bulan untuk membaca nilai dan jumlah target.")
     with st.expander("Lihat angka per bulan"):
         st.dataframe(monthly.rename(columns={"bulan": "Bulan target", "n": "Target dinilai"}),
                      hide_index=True, width="stretch", column_config={
@@ -287,6 +347,15 @@ def evaluation():
         **({"MAE pembanding": st.column_config.NumberColumn(f"MAE {other_period} (Rp/kg)", format="%.2f")}
            if other_period else {}),
     })
+    with st.expander("Lihat harga dan prediksi per tanggal"):
+        comparison = selected[["tanggal_target", "aktual", "prediksi"]].rename(columns={
+            "tanggal_target": "Tanggal target", "aktual": "Harga tercatat (Rp/kg)", "prediksi": "Prediksi (Rp/kg)",
+        })
+        st.dataframe(comparison, hide_index=True, width="stretch", placeholder="—", column_config={
+            "Tanggal target": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
+            "Harga tercatat (Rp/kg)": st.column_config.NumberColumn(format="localized"),
+            "Prediksi (Rp/kg)": st.column_config.NumberColumn(format="%.2f"),
+        })
 
 
 def simulation():
@@ -310,7 +379,7 @@ def simulation():
     st.caption(f"Simulasi memakai informasi yang tersedia pada akhir 2025. {CALENDAR}")
     level = st.radio("Rentang prediksi empiris", (80, 95), index=1, horizontal=True, format_func=lambda v: f"{v}%")
     low, high = f"bawah{level}", f"atas{level}"
-    path = "results/uji_akhir/metrik_interval.csv"
+    path = INTERVAL_SUMMARY
     coverage = read_csv(path, text=("model",),
                         numeric=("horizon", "level_persen", "n", "cakupan_persen", "lebar_rata_rata"))
     coverage = coverage.loc[(coverage.model == last.model) & (coverage.level_persen == level)].sort_values("horizon")
@@ -328,7 +397,11 @@ def simulation():
     point.metric("Prediksi langkah ke-20", f"Rp{number(last.prediksi)}/kg")
     interval.metric(f"Rentang {level}% pada langkah ke-20", f"Rp{number(last[low])}–{number(last[high])}/kg")
     historical = prices().loc[lambda data: data.tanggal <= origin].tail(40)
-    chart = base(forecast, "tanggal_target")
+    ticks = [origin, last.tanggal_target]
+    if not historical.empty:
+        ticks = [historical.tanggal.iloc[0], historical.tanggal.iloc[len(historical) // 2], *ticks]
+    ticks = [alt.DateTime(year=day.year, month=day.month, date=day.day) for day in dict.fromkeys(ticks)]
+    chart = base(forecast, "tanggal_target", tick_format="%d/%m", ticks=ticks)
     band = chart.mark_area(color=ORANGE, opacity=0.17).encode(
         y=y(low), y2=f"{high}:Q", tooltip=[
             alt.Tooltip("tanggal_target:T", title="Tanggal", format="%d/%m/%Y"),
@@ -336,10 +409,14 @@ def simulation():
             alt.Tooltip(f"{high}:Q", title="Batas atas (Rp/kg)", format=",.0f"),
         ]
     )
-    marker = base(forecast[["asal"]].drop_duplicates(), "asal").mark_rule(color="#56665D", strokeDash=[3, 3])
-    draw(band + price_line(base(historical), PRICE) +
-         price_line(chart, "prediksi", "tanggal_target", "Ramalan", dashed=True) + marker)
-    st.caption("Hijau solid menunjukkan harga tercatat. Jingga putus-putus menunjukkan ramalan, dengan pita rentang prediksi. Garis vertikal menandai asal ramalan.")
+    marker = forecast[["asal"]].drop_duplicates()
+    origin_rule = alt.Chart(marker).mark_rule(color="#56665D", strokeDash=[3, 3]).encode(x="asal:T")
+    price_legend("Harga tercatat", "Ramalan", range_label=f"Rentang empiris {level}%")
+    draw(band + price_line(base(historical, tick_format="%d/%m", ticks=ticks), PRICE) +
+         price_line(chart, "prediksi", "tanggal_target", "Ramalan", dashed=True) + origin_rule,
+         f"Harga tercatat dan simulasi dari {date_label(origin)}, dengan rentang empiris {level}%. "
+         "Batas per tanggal tersedia pada tabel Rincian simulasi per tanggal.")
+    st.caption("Garis vertikal menandai tanggal asal ramalan.")
     st.caption("Model naif meneruskan harga terakhir sehingga ramalannya tetap datar. Rentang dihitung dari kesalahan pada validasi.")
     zero_width = forecast.loc[forecast[low] == forecast[high], "horizon"]
     if not zero_width.empty:
@@ -360,19 +437,24 @@ def simulation():
         "horizon": "Langkah", "tanggal_target": "Tanggal target", "prediksi": "Prediksi (Rp/kg)",
         low: "Batas bawah (Rp/kg)", high: "Batas atas (Rp/kg)",
     })
-    st.dataframe(table, hide_index=True, width="stretch")
+    st.dataframe(table, hide_index=True, width="stretch", column_config={
+        "Tanggal target": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
+        **{col: st.column_config.NumberColumn(format="localized") for col in table.columns if col.endswith("(Rp/kg)")},
+    })
 
 
 def render_page(render):
     try:
         render()
     except (StudyDataError, FileNotFoundError) as error:
-        st.error("Halaman tidak dapat menampilkan hasil yang terverifikasi. Periksa berkas di bawah atau gunakan paket rilis lengkap.")
-        st.caption(str(error))
+        st.error("Data untuk halaman ini tidak dapat diverifikasi. Gunakan paket rilis lengkap atau buka halaman lain.")
+        detail = str(error).replace(str(STUDY) + sep, "")
+        st.text(detail)
 
 
 def main():
     st.set_page_config(page_title="Harga Beras Bandar Lampung", layout="wide")
+    st.html("<script>document.documentElement.lang = 'id';</script>", unsafe_allow_javascript=True)
     st.html(Path(__file__).with_name("editorial.css"))
     page = st.navigation([
         st.Page(summary, title="Ringkasan", default=True),

@@ -27,7 +27,29 @@
   font-variant-numeric: tabular-nums; color: #173f33;
   font-size: clamp(1.45rem, 2.8vw, 2.55rem);
 }
+.price-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #263e35;
+  font-size: .875rem;
+}
+.price-legend li { display: inline-flex; align-items: center; gap: .45rem; }
+.price-legend span { width: 1.6rem; }
+.price-legend .observed { border-top: 3px solid #17634d; }
+.price-legend .predicted { border-top: 3px dashed #a34524; }
+.price-legend .range { height: .65rem; background: #f0dccf; border: 1px solid #a34524; }
+.stMain :is(a, button, input, summary):focus-visible,
+.stMain [data-testid="stRadio"] label:has(input:focus-visible) {
+  outline: 2px solid #17634d;
+  outline-offset: 3px;
+}
+.stMain [data-testid="stCaptionContainer"] { color: #465c50; }
 @media (max-width: 640px) {
   .market-cover { padding: 1.5rem 1.15rem; }
   .market-cover p { margin-bottom: 1rem; }
+  .stMain [data-testid="stRadio"] label { min-height: 2.75rem; }
 }

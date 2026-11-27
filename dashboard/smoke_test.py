@@ -20,7 +20,7 @@ def page(name, expected_error=None):
     assert not test.exception
     if expected_error:
         assert len(test.error) == 1
-        assert any(expected_error in caption.value for caption in test.caption)
+        assert any(expected_error in detail.value for detail in test.text)
         assert not test.metric
     else:
         assert not test.error
@@ -114,7 +114,31 @@ def check_release_edge_cases():
                        "simulation", "tanggal target harus mengikuti 20 langkah")
 
 
+def check_interval_integrity():
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        for relative in (app.INTERVAL_SUMMARY, "results/ramalan_historis_2026.csv"):
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_bytes((app.STUDY / relative).read_bytes())
+
+        manifest = root / app.FINAL_MANIFEST
+        original_manifest = (app.STUDY / app.FINAL_MANIFEST).read_bytes()
+        coverage = root / app.INTERVAL_SUMMARY
+        original = coverage.read_bytes()
+        wrong = original.replace(b"naive,20,95,242,100.0,", b"naive,20,95,242,95.0,")
+        assert wrong != original
+        with patch.object(app, "STUDY", root):
+            page("simulation", expected_error=app.FINAL_MANIFEST)
+            manifest.write_text("{", encoding="utf-8")
+            page("simulation", expected_error=app.FINAL_MANIFEST)
+            manifest.write_bytes(original_manifest)
+            coverage.write_bytes(wrong)
+            test = page("simulation", expected_error="tidak cocok dengan hasil uji beku")
+            assert not test.dataframe
+
+
 if __name__ == "__main__":
     check_pages()
     check_release_edge_cases()
+    check_interval_integrity()
     print("Lulus: empat halaman, metrik, interval, data kosong, skema, dan urutan horizon.")

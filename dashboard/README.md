@@ -14,6 +14,8 @@ python -m streamlit run dashboard/streamlit_app.py
 
 ## Deploy ke Streamlit Community Cloud
 
+Untuk merakit ulang ZIP, jalankan `python -B dashboard/build_release.py` setelah memasang dependensi dashboard. Skrip memakai daftar berkas yang eksplisit dan menjalankan smoke test dari hasil ekstraksi sebelum mengganti paket rilis.
+
 Ekstrak paket rilis ke akar repositori GitHub yang akan digunakan untuk publikasi. Di Community Cloud, pilih repositori dan cabang tersebut, masukkan `dashboard/streamlit_app.py` sebagai **Main file path**, dan pilih Python 3.12 pada pengaturan lanjutan. Dependensi berada di folder yang sama dengan file utama.
 
 Setelah aplikasi berjalan, buka Ringkasan, Riwayat harga, Evaluasi model, dan Simulasi ramalan. Coba unduhan PDF dan CSV, lalu periksa MAE uji 20 langkah sebesar Rp129,75/kg serta rentang prediksi 95% pada langkah ke-20 sebesar Rp14.650–Rp15.950/kg.
